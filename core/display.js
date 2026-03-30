@@ -41,6 +41,10 @@ export default class Display {
         }
 
         this._targetCtx = this._target.getContext('2d');
+        
+        // Enable high-quality image smoothing for downscaling
+        this._targetCtx.imageSmoothingEnabled = true;
+        this._targetCtx.imageSmoothingQuality = 'high';
 
         // the visible canvas viewport (i.e. what actually gets seen)
         this._viewportLoc = { 'x': 0, 'y': 0, 'w': this._target.width, 'h': this._target.height };
@@ -157,17 +161,10 @@ export default class Display {
             vp.w = width;
             vp.h = height;
 
-            const canvas = this._target;
-            canvas.width = width;
-            canvas.height = height;
-
             // The position might need to be updated if we've grown
             this.viewportChangePos(0, 0);
 
-            this._damage(vp.x, vp.y, vp.w, vp.h);
-            this.flip();
-
-            // Update the visible size of the target canvas
+            // Update the visible size of the target canvas with scaling applied
             this._rescale(this._scale);
         }
     }
@@ -283,12 +280,26 @@ export default class Display {
             }
 
             if ((w > 0) && (h > 0)) {
-                // FIXME: We may need to disable image smoothing here
-                //        as well (see copyImage()), but we haven't
-                //        noticed any problem yet.
+                // Calculate scaled coordinates for canvas-based downscaling
+                // Expand damage region to pixel boundaries in scaled space to avoid gaps
+                const scaledVx = Math.floor(vx * this._scale);
+                const scaledVy = Math.floor(vy * this._scale);
+                const scaledVx2 = Math.ceil((vx + w) * this._scale);
+                const scaledVy2 = Math.ceil((vy + h) * this._scale);
+                const scaledW = Math.min(scaledVx2 - scaledVx, this._target.width - scaledVx);
+                const scaledH = Math.min(scaledVy2 - scaledVy, this._target.height - scaledVy);
+                
+                // Expand source region slightly to match the destination expansion
+                const expandedVx = scaledVx / this._scale;
+                const expandedVy = scaledVy / this._scale;
+                const expandedW = scaledW / this._scale;
+                const expandedH = scaledH / this._scale;
+                const expandedX = x + (expandedVx - vx);
+                const expandedY = y + (expandedVy - vy);
+                
                 this._targetCtx.drawImage(this._backbuffer,
-                                          x, y, w, h,
-                                          vx, vy, w, h);
+                                          expandedX, expandedY, expandedW, expandedH,
+                                          scaledVx, scaledVy, scaledW, scaledH);
             }
 
             this._damageBounds.left = this._damageBounds.top = 65535;
@@ -457,17 +468,26 @@ export default class Display {
         this._scale = factor;
         const vp = this._viewportLoc;
 
-        // NB(directxman12): If you set the width directly, or set the
-        //                   style width to a number, the canvas is cleared.
-        //                   However, if you set the style width to a string
-        //                   ('NNNpx'), the canvas is scaled without clearing.
-        const width = factor * vp.w + 'px';
-        const height = factor * vp.h + 'px';
+        // Calculate the actual pixel dimensions for the scaled canvas
+        const scaledWidth = Math.floor(factor * vp.w);
+        const scaledHeight = Math.floor(factor * vp.h);
 
-        if ((this._target.style.width !== width) ||
-            (this._target.style.height !== height)) {
-            this._target.style.width = width;
-            this._target.style.height = height;
+        // Resize the actual canvas dimensions for true canvas-based scaling
+        if (this._target.width !== scaledWidth || this._target.height !== scaledHeight) {
+            this._target.width = scaledWidth;
+            this._target.height = scaledHeight;
+            
+            // Also update CSS to match (prevent additional CSS scaling)
+            this._target.style.width = scaledWidth + 'px';
+            this._target.style.height = scaledHeight + 'px';
+            
+            // Re-enable smoothing after canvas resize (canvas properties reset on resize)
+            this._targetCtx.imageSmoothingEnabled = true;
+            this._targetCtx.imageSmoothingQuality = 'high';
+            
+            // Redraw everything since canvas was cleared
+            this._damage(vp.x, vp.y, vp.w, vp.h);
+            this.flip();
         }
     }
 
